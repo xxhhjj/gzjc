@@ -2,9 +2,10 @@
 
 /* 股指基差监控 · GitHub Pages 静态版
  * 数据来自 GitHub Actions 定时生成的静态快照：data/basis.json、data/synth_XX.json
- * 页面打开时读取最新快照；交易状态按北京时间本地判断，不依赖快照是否过期。
+ * 前端每 60 秒检查一次快照；页面隐藏时暂停，回到前台立即刷新。
  * 数据源与口径不变：新浪财经；基差 = 现货指数 − 期货价（正值为贴水），合成 = 0.6×次月 + 0.4×当季
  */
+const POLL_MS = 60000;
 
 const PRODUCTS = [
   { code: "IF", name: "沪深300" },
@@ -50,6 +51,7 @@ function bjDateStr() {
 function localMarketStatus(quoteDate) {
   const d = bjNow();
   if (d.getDay() === 0 || d.getDay() === 6) return "休市";
+  if (quoteDate && quoteDate !== bjDateStr()) return "休市";
   const mins = d.getHours() * 60 + d.getMinutes();
   if (mins < 9 * 60 + 30) return "未开盘";
   if (mins <= 11 * 60 + 30) return "交易中";
@@ -220,11 +222,13 @@ function updateHeader(error) {
       });
     } catch (e) { snap = ""; }
   }
-  $("update-info").textContent = "行情 " + qd + " " + qt + (snap ? " · 快照 " + snap : "");
+  $("update-info").textContent = "行情 " + qd + " " + qt + (snap ? " · 快照 " + snap : "") + " · 每分钟检查";
   const today = qd === bjDateStr();
   note.dataset.state = ms === "交易中" && today ? "live" : "closed";
   note.textContent = today
-    ? (ms === "交易中" ? "当前显示最新行情快照" : "当前非连续交易时段，显示最近行情 " + qd + " " + qt)
+    ? (ms === "交易中"
+        ? "交易时段行情快照每 15 分钟更新一次，页面每 60 秒自动检查"
+        : "当前非连续交易时段，显示最近行情 " + qd + " " + qt)
     : "当前显示最近交易日收盘数据 " + qd + " " + qt;
 }
 
@@ -599,6 +603,7 @@ function renderTerm() {
 /* ---------------- 交互 ---------------- */
 
 function bindEvents() {
+  $("refresh-btn").addEventListener("click", () => { loadAll(); PRODUCTS.forEach((p) => ensureSynth(p.code)); });
   document.querySelectorAll(".term-seg button[data-metric]").forEach((b) => {
     b.addEventListener("click", () => { state.term.metric = b.dataset.metric; renderTerm(); });
   });
@@ -681,8 +686,16 @@ function init() {
   };
   clock();
   setInterval(clock, 1000);
+  /* 分钟级轮询：页面不可见时暂停，回到前台立即检查 */
+  function poll() {
+    if (document.hidden) return;
+    loadAll();
+    PRODUCTS.forEach((p) => ensureSynth(p.code));
+  }
   loadAll();
   PRODUCTS.forEach((p) => ensureSynth(p.code));
+  setInterval(poll, POLL_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 }
 
 document.addEventListener("DOMContentLoaded", init);
